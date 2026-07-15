@@ -50,88 +50,86 @@ Tools like Docker and Kubernetes operate at much higher abstraction levels.
 
 # Current Features Implemented
 
-The runtime currently supports the following core container primitives.
+The runtime now has a small but growing set of container-like features. These are intentionally educational and simplified, but they cover the core ideas behind how a real runtime prepares and launches a process.
 
-## PID Namespace
+## 1. CLI and process execution
 
-A new PID namespace is created so the container process becomes **PID 1** inside its own environment.
+The runtime can launch a command directly from Python instead of relying on a shell wrapper.
 
-Example:
-
-```text
-unshare -p -f
+```bash
+python3 pyrun/main.py /bin/echo hello
 ```
 
-Inside the container:
+It also supports an explicit `run` form:
 
-```text
-echo $$
+```bash
+python3 pyrun/main.py run /bin/echo hello
 ```
 
-Returns:
+## 2. PID namespace support
+
+The child process can try to enter a new PID namespace so it appears as PID 1 inside its own environment.
+
+```bash
+python3 pyrun/main.py run /bin/sh -c 'echo $$'
+```
+
+Expected output:
 
 ```text
 1
 ```
 
-This mirrors how container processes appear isolated from host processes.
+## 3. Working directory and rootfs-style switching
 
-## Mount Namespace
+The runtime can change the working directory before execing the target command, and it can also try to switch into a chosen root filesystem path.
 
-A new mount namespace ensures filesystem mounts created inside the container do not propagate back to the host system.
-
-```text
-unshare -m
+```bash
+python3 pyrun/main.py run --workdir /tmp /bin/pwd
+python3 pyrun/main.py run --rootfs /tmp /bin/pwd
 ```
 
-This allows the runtime to construct a custom filesystem environment for the container process.
+## 4. Bind mounts and resource options
 
-## Root Filesystem Isolation
+The runtime accepts simple bind-mount and resource-related flags for experimentation.
 
-The runtime uses an Alpine Linux root filesystem and switches the visible root directory using `chroot`.
-
-```text
-chroot /rootfs/alpine
+```bash
+python3 pyrun/main.py run \
+  --bind /tmp/hello:/mounted.txt \
+  --cpus 0.25 \
+  --memory 64m \
+  --rootfs /tmp/container-root \
+  /bin/sh -c 'cat /mounted.txt'
 ```
 
-This allows the container process to see its own filesystem layout independent of the host.
+## 5. Lightweight lifecycle management
 
-## Proper Mount Setup
+The runtime now has a tiny state-based lifecycle interface for creating, starting, and deleting container state entries.
 
-To create a functional container environment, several pseudo-filesystems must be mounted inside the container root.
-
-The runtime performs the following mounts:
-
-```text
-mount -t proc proc /proc
-mount -t sysfs sys /sys
-mount -t tmpfs tmpfs /dev
+```bash
+mkdir -p /tmp/pyrun-state
+python3 pyrun/main.py create --id demo --state-dir /tmp/pyrun-state
+python3 pyrun/main.py start --id demo --state-dir /tmp/pyrun-state
+python3 pyrun/main.py delete --id demo --state-dir /tmp/pyrun-state
 ```
 
-These mounts allow standard Linux tools to function correctly inside the container.
+## 6. Network namespaces
 
-Examples:
+The runtime can request a new network namespace for the child process.
 
-- `ps`
-- `df`
-- `mount`
-- process inspection
-
-## Root Filesystem Mount Fix
-
-One important discovery during development was that simply using `chroot` is not sufficient.
-
-If the root filesystem is not a mountpoint, commands like `df` fail because the kernel mount table does not contain an entry for `/`.
-
-To solve this, the runtime performs a **bind mount of the rootfs onto itself**:
-
-```text
-mount --bind ROOTFS ROOTFS
+```bash
+python3 pyrun/main.py run --netns /bin/sh -c 'ip addr show lo'
 ```
 
-This ensures the root filesystem appears as a proper mount inside the mount namespace.
+## 7. Veth/bridge-style networking experiment
 
-This mirrors behavior used by real container runtimes.
+A minimal veth-style command path is also available for exploration.
+
+```bash
+python3 pyrun/main.py run --netns --veth br0 /bin/sh -c 'ip addr show'
+```
+
+These features are intentionally simple and educational. They are not a secure or production-grade container runtime.
 
 ---
 
@@ -140,41 +138,14 @@ This mirrors behavior used by real container runtimes.
 Run a command inside the runtime:
 
 ```bash
-python3 pyrun/main.py "echo PID=\$\$; cat /etc/os-release"
+python3 pyrun/main.py /bin/echo hello
 ```
 
-Example output:
-
-```text
-PID=1
-NAME="Alpine Linux"
-VERSION_ID=3.x.x
-```
-
-Start an interactive shell inside the container:
+Start an interactive shell inside the child process:
 
 ```bash
-python3 pyrun/main.py /bin/sh
+python3 pyrun/main.py run /bin/sh
 ```
-
----
-
-# Root Filesystem Setup
-
-This project uses the **Alpine Linux minirootfs** as the container filesystem.
-
-Example setup:
-
-```bash
-mkdir -p /rootfs/alpine
-cd /rootfs/alpine
-
-curl -LO https://dl-cdn.alpinelinux.org/alpine/latest-stable/releases/x86_64/alpine-minirootfs-*.tar.gz
-
-tar -xzf alpine-minirootfs-*.tar.gz
-```
-
-The extracted root filesystem is intentionally **not committed to the repository**.
 
 ---
 
@@ -185,12 +156,19 @@ Toy-container-runtime/
 │
 ├── docs/
 │   └── labs/
-│       ├── 03-rootfs-chroot.md
-│       └── 04-volume-bind-mount.md
+│       ├── 02-mount-namespace.md
+│       ├── 03-run-command.md
+│       ├── 04-pid-namespace.md
+│       ├── 05-working-directory-and-rootfs.md
+│       ├── 06-bind-mounts-and-resource-options.md
+│       ├── 07-lifecycle-management.md
+│       ├── 08-network-namespaces.md
+│       └── 09-veth-and-bridge.md
 │
 ├── pyrun/
 │   └── main.py
-│
+├── tests/
+│   └── test_main.py
 └── README.md
 ```
 
@@ -199,24 +177,19 @@ Toy-container-runtime/
 - `README.md` documents the project at a high level.
 - `pyrun/main.py` contains the current runtime implementation.
 - `docs/labs/` contains step-by-step notes for each feature added during development.
+- `tests/test_main.py` exercises the runtime through real subprocess-based CLI tests.
 
 ---
 
-# Planned Features
+# Next Milestones
 
-Future iterations of this runtime will experiment with additional container primitives including:
+The next natural steps for the project are:
 
-- Bind mounts (container volumes)
-- cgroups v2 resource limits
-- CPU and memory isolation
-- network namespaces
-- veth pair networking
-- bridge networking and NAT
-- container lifecycle management
-- `pivot_root` vs `chroot`
-- potentially rewriting the runtime in Go
-
-These features will gradually bring the runtime closer to what tools like **runc** perform internally.
+- add a more realistic `pivot_root` flow
+- improve bind-mount behavior to use real mount semantics
+- enforce cgroup limits more directly at the kernel level
+- build a more realistic bridge/NAT networking path
+- potentially rewrite the runtime in Go for a more production-like structure
 
 ---
 
