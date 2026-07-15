@@ -162,6 +162,34 @@ class MainRuntimeTests(unittest.TestCase):
             state_path = Path(tmpdir) / "demo.json"
             self.assertFalse(state_path.exists())
 
+    def test_supports_network_namespace_and_loopback(self) -> None:
+        repo_root = Path(__file__).resolve().parents[1]
+        script = repo_root / "pyrun" / "main.py"
+
+        result = subprocess.run(
+            [sys.executable, str(script), "run", "--netns", "/bin/sh", "-c", "ip addr show lo"],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+
+        self.assertEqual(result.returncode, 0, msg=result.stderr)
+        self.assertIn("lo:", result.stdout)
+
+    def test_supports_veth_pair_and_bridge_setup(self) -> None:
+        repo_root = Path(__file__).resolve().parents[1]
+        script = repo_root / "pyrun" / "main.py"
+
+        result = subprocess.run(
+            [sys.executable, str(script), "run", "--netns", "--veth", "br0", "/bin/sh", "-c", "ip addr show"],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+
+        self.assertEqual(result.returncode, 0, msg=result.stderr)
+        self.assertIn("eth0", result.stdout)
+
 
 if __name__ == "__main__":
     unittest.main()

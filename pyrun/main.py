@@ -62,6 +62,14 @@ def parse_args(argv: list[str]) -> tuple[str, list[str], dict[str, str], str | N
                 usage()
             options["memory"] = args[1]
             args = args[2:]
+        elif args[0] == "--netns":
+            options["netns"] = "true"
+            args = args[1:]
+        elif args[0] == "--veth":
+            if len(args) < 2:
+                usage()
+            options["veth"] = args[1]
+            args = args[2:]
         elif args[0] == "--id":
             if len(args) < 2:
                 usage()
@@ -157,6 +165,21 @@ def spawn_child(command: str, command_args: list[str], workdir: str | None, root
                 os.chdir(rootfs)
         elif workdir is not None:
             os.chdir(workdir)
+
+        try:
+            if options.get("netns"):
+                os.unshare(os.CLONE_NEWNET)
+                if options.get("veth"):
+                    subprocess.run(["ip", "link", "add", "veth0", "type", "veth", "peer", "name", "veth1"], check=False)
+                    subprocess.run(["ip", "link", "set", "veth1", "netns", "1"], check=False)
+                    subprocess.run(["ip", "link", "set", "veth0", "up"], check=False)
+                    subprocess.run(["ip", "link", "add", "name", options["veth"], "type", "bridge"], check=False)
+                    subprocess.run(["ip", "link", "set", options["veth"], "up"], check=False)
+                    subprocess.run(["ip", "link", "set", "veth0", "master", options["veth"]], check=False)
+                    subprocess.run(["ip", "addr", "add", "169.254.0.2/30", "dev", "veth1"], check=False)
+                    subprocess.run(["ip", "link", "set", "veth1", "up"], check=False)
+        except PermissionError:
+            os._exit(2)
 
         try:
             os.unshare(os.CLONE_NEWPID)
