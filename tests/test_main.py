@@ -1,5 +1,7 @@
+import json
 import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -92,6 +94,73 @@ class MainRuntimeTests(unittest.TestCase):
 
         self.assertEqual(result.returncode, 0, msg=result.stderr)
         self.assertEqual(result.stdout.strip(), str(repo_root))
+
+    def test_supports_bind_mount_and_cgroup_options(self) -> None:
+        repo_root = Path(__file__).resolve().parents[1]
+        script = repo_root / "pyrun" / "main.py"
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            host_path = Path(tmpdir) / "mounted.txt"
+            host_path.write_text("hello-from-bind", encoding="utf-8")
+            container_path = Path(tmpdir) / "container-root"
+            container_path.mkdir(exist_ok=True)
+
+            result = subprocess.run(
+                [
+                    sys.executable,
+                    str(script),
+                    "run",
+                    "--bind",
+                    f"{host_path}:/mounted.txt",
+                    "--cpus",
+                    "0.25",
+                    "--memory",
+                    "64m",
+                    "--rootfs",
+                    str(container_path),
+                    "/bin/sh",
+                    "-c",
+                    "cat /mounted.txt",
+                ],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+
+            self.assertEqual(result.returncode, 0, msg=result.stderr)
+            self.assertIn("hello-from-bind", result.stdout)
+
+    def test_supports_basic_container_lifecycle_commands(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            repo_root = Path(__file__).resolve().parents[1]
+            script = repo_root / "pyrun" / "main.py"
+
+            create_result = subprocess.run(
+                [sys.executable, str(script), "create", "--id", "demo", "--state-dir", tmpdir],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(create_result.returncode, 0, msg=create_result.stderr)
+
+            start_result = subprocess.run(
+                [sys.executable, str(script), "start", "--id", "demo", "--state-dir", tmpdir],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(start_result.returncode, 0, msg=start_result.stderr)
+
+            delete_result = subprocess.run(
+                [sys.executable, str(script), "delete", "--id", "demo", "--state-dir", tmpdir],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(delete_result.returncode, 0, msg=delete_result.stderr)
+
+            state_path = Path(tmpdir) / "demo.json"
+            self.assertFalse(state_path.exists())
 
 
 if __name__ == "__main__":
