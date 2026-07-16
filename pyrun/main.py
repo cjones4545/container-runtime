@@ -12,7 +12,7 @@ class RuntimeError(Exception):
 
 def usage() -> None:
     print("Usage: python3 main.py [run|create|start|delete] ...")
-    print("Run options: --workdir, --rootfs, --pivot-root, --mount-proc, --bind, --cpus, --memory, --netns, --veth")
+    print("Run options: --workdir, --rootfs, --pivot-root, --mount-proc, --mount-propagation, --bind, --cpus, --memory, --netns, --veth")
     sys.exit(1)
 
 
@@ -51,6 +51,11 @@ def parse_args(argv: list[str]) -> tuple[str, list[str], dict[str, str], str | N
         elif args[0] == "--mount-proc":
             options["mount_proc"] = "true"
             args = args[1:]
+        elif args[0] == "--mount-propagation":
+            if len(args) < 2:
+                usage()
+            options["mount_propagation"] = args[1]
+            args = args[2:]
         elif args[0] == "--state-dir":
             if len(args) < 2:
                 usage()
@@ -181,6 +186,28 @@ def apply_cgroup_constraints(options: dict[str, str], container_id: str | None =
             pass
 
 
+def setup_mount_propagation(propagation: str | None) -> None:
+    if not propagation:
+        return
+
+    propagation = propagation.lower()
+    mapping = {
+        "private": ["mount", "--make-rprivate", "/"],
+        "shared": ["mount", "--make-rshared", "/"],
+        "slave": ["mount", "--make-rslave", "/"],
+        "unbindable": ["mount", "--make-runbindable", "/"],
+    }
+
+    command = mapping.get(propagation)
+    if command is None:
+        return
+
+    try:
+        subprocess.run(command, check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except FileNotFoundError:
+        pass
+
+
 def setup_pivot_root(rootfs: str, put_old: str | None) -> None:
     root_path = Path(rootfs).resolve()
     root_path.mkdir(parents=True, exist_ok=True)
@@ -264,6 +291,12 @@ def spawn_child(command: str, command_args: list[str], workdir: str | None, root
                     mount_procfs()
                 except PermissionError:
                     os._exit(2)
+
+            if options.get("mount_propagation"):
+                try:
+                    setup_mount_propagation(options["mount_propagation"])
+                except PermissionError:
+                    pass
         elif workdir is not None:
             os.chdir(workdir)
 

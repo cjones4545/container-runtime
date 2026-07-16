@@ -137,6 +137,14 @@ The runtime can try a more container-like root switch using a pivot-root flow an
 python3 pyrun/main.py run --rootfs /tmp/container-root --pivot-root /tmp/oldroot --mount-proc /bin/sh -c 'pwd'
 ```
 
+## 10. Mount propagation policy
+
+The runtime can also accept a simple mount propagation mode to demonstrate that mounts can be configured to propagate differently across namespaces.
+
+```bash
+python3 pyrun/main.py run --mount-propagation private /bin/echo mount-propagation-ok
+```
+
 These features are intentionally simple and educational. They are not a secure or production-grade container runtime.
 
 ---
@@ -209,6 +217,8 @@ The runtime is intentionally tiny, but each feature mirrors an idea that runc re
   - Local test: `docker run --rm alpine sh -c 'ip addr show'` inside a networked container.
 - Pivot-root and procfs setup: runc switches the root filesystem and mounts kernel pseudo-filesystems such as `/proc` for a more container-like view.
   - Local test: `docker run --rm --privileged alpine sh -c 'ls /proc/self'` and compare the effect with the runtime’s `--pivot-root --mount-proc` flag.
+- Mount propagation: runc uses mount propagation rules to decide whether mounts created in one namespace are visible in another.
+  - Local test: `docker run --rm --mount type=bind,source="$(pwd)",target=/data alpine sh -c 'echo hello'` to see how mounts are surfaced into the container environment.
 
 # Next Milestones
 

@@ -229,6 +229,20 @@ class MainRuntimeTests(unittest.TestCase):
             self.assertTrue((cgroup_path / "cpu.max").exists())
             self.assertTrue((cgroup_path / "memory.max").exists())
 
+    def test_supports_mount_propagation_flag(self) -> None:
+        repo_root = Path(__file__).resolve().parents[1]
+        script = repo_root / "pyrun" / "main.py"
+
+        result = subprocess.run(
+            [sys.executable, str(script), "run", "--mount-propagation", "private", "/bin/echo", "mount-propagation-ok"],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+
+        self.assertEqual(result.returncode, 0, msg=result.stderr)
+        self.assertIn("mount-propagation-ok", result.stdout)
+
     def test_supports_network_namespace_and_loopback(self) -> None:
         repo_root = Path(__file__).resolve().parents[1]
         script = repo_root / "pyrun" / "main.py"
