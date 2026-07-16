@@ -12,7 +12,7 @@ class RuntimeError(Exception):
 
 def usage() -> None:
     print("Usage: python3 main.py [run|create|start|delete] ...")
-    print("Run options: --workdir, --rootfs, --pivot-root, --mount-proc, --mount-propagation, --bind, --cpus, --memory, --netns, --veth")
+    print("Run options: --workdir, --rootfs, --pivot-root, --mount-proc, --mount-propagation, --mountns, --bind, --cpus, --memory, --netns, --veth")
     sys.exit(1)
 
 
@@ -56,6 +56,9 @@ def parse_args(argv: list[str]) -> tuple[str, list[str], dict[str, str], str | N
                 usage()
             options["mount_propagation"] = args[1]
             args = args[2:]
+        elif args[0] == "--mountns":
+            options["mountns"] = "true"
+            args = args[1:]
         elif args[0] == "--state-dir":
             if len(args) < 2:
                 usage()
@@ -208,6 +211,13 @@ def setup_mount_propagation(propagation: str | None) -> None:
         pass
 
 
+def setup_mount_namespace() -> None:
+    try:
+        os.unshare(os.CLONE_NEWNS)
+    except PermissionError:
+        raise
+
+
 def setup_pivot_root(rootfs: str, put_old: str | None) -> None:
     root_path = Path(rootfs).resolve()
     root_path.mkdir(parents=True, exist_ok=True)
@@ -297,6 +307,12 @@ def spawn_child(command: str, command_args: list[str], workdir: str | None, root
                     setup_mount_propagation(options["mount_propagation"])
                 except PermissionError:
                     pass
+
+            if options.get("mountns"):
+                try:
+                    setup_mount_namespace()
+                except PermissionError:
+                    os._exit(2)
         elif workdir is not None:
             os.chdir(workdir)
 
