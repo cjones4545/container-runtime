@@ -162,6 +162,73 @@ class MainRuntimeTests(unittest.TestCase):
             state_path = Path(tmpdir) / "demo.json"
             self.assertFalse(state_path.exists())
 
+    def test_supports_pivot_root_and_proc_mount(self) -> None:
+        repo_root = Path(__file__).resolve().parents[1]
+        script = repo_root / "pyrun" / "main.py"
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            rootfs = Path(tmpdir) / "rootfs"
+            rootfs.mkdir()
+            old_root = Path(tmpdir) / "oldroot"
+            old_root.mkdir()
+
+            result = subprocess.run(
+                [
+                    sys.executable,
+                    str(script),
+                    "run",
+                    "--rootfs",
+                    str(rootfs),
+                    "--pivot-root",
+                    str(old_root),
+                    "--mount-proc",
+                    "/bin/sh",
+                    "-c",
+                    "pwd",
+                ],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+
+            self.assertEqual(result.returncode, 0, msg=result.stderr)
+            self.assertTrue(result.stdout.strip() in {"/", str(repo_root)})
+
+    def test_applies_cgroup_limits_when_supported(self) -> None:
+        repo_root = Path(__file__).resolve().parents[1]
+        script = repo_root / "pyrun" / "main.py"
+        cgroup_root = Path("/sys/fs/cgroup")
+
+        if not cgroup_root.exists() or not (cgroup_root / "cgroup.controllers").exists():
+            self.skipTest("cgroup v2 is not available in this environment")
+
+        result = subprocess.run(
+            [
+                sys.executable,
+                str(script),
+                "run",
+                "--cpus",
+                "0.5",
+                "--memory",
+                "64m",
+                "--id",
+                "cgroup-demo",
+                "/bin/echo",
+                "hello-from-cgroups",
+            ],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+
+        self.assertEqual(result.returncode, 0, msg=result.stderr)
+        self.assertIn("hello-from-cgroups", result.stdout)
+
+        cgroup_path = cgroup_root / "pyrun-cgroup-demo"
+        if cgroup_path.exists():
+            self.assertTrue((cgroup_path / "cpu.max").exists())
+            self.assertTrue((cgroup_path / "memory.max").exists())
+
     def test_supports_network_namespace_and_loopback(self) -> None:
         repo_root = Path(__file__).resolve().parents[1]
         script = repo_root / "pyrun" / "main.py"

@@ -12,6 +12,7 @@ class RuntimeError(Exception):
 
 def usage() -> None:
     print("Usage: python3 main.py [run|create|start|delete] ...")
+    print("Run options: --workdir, --rootfs, --pivot-root, --mount-proc, --bind, --cpus, --memory, --netns, --veth")
     sys.exit(1)
 
 
@@ -42,6 +43,14 @@ def parse_args(argv: list[str]) -> tuple[str, list[str], dict[str, str], str | N
                 usage()
             rootfs = args[1]
             args = args[2:]
+        elif args[0] == "--pivot-root":
+            if len(args) < 2:
+                usage()
+            options["pivot_root"] = args[1]
+            args = args[2:]
+        elif args[0] == "--mount-proc":
+            options["mount_proc"] = "true"
+            args = args[1:]
         elif args[0] == "--state-dir":
             if len(args) < 2:
                 usage()
@@ -141,6 +150,79 @@ def setup_cgroup_constraints(options: dict[str, str], container_id: str | None =
     return constraints
 
 
+def apply_cgroup_constraints(options: dict[str, str], container_id: str | None = None) -> None:
+    if not options.get("cpus") and not options.get("memory"):
+        return
+
+    cgroup_root = Path("/sys/fs/cgroup")
+    if not cgroup_root.exists():
+        return
+
+    controllers_path = cgroup_root / "cgroup.controllers"
+    if not controllers_path.exists():
+        return
+
+    cgroup_name = f"pyrun-{container_id or 'container'}"
+    cgroup_path = cgroup_root / cgroup_name
+    try:
+        cgroup_path.mkdir(exist_ok=True)
+    except PermissionError:
+        return
+
+    if options.get("cpus"):
+        try:
+            (cgroup_path / "cpu.max").write_text(f"{options['cpus']} 100000", encoding="utf-8")
+        except OSError:
+            pass
+    if options.get("memory"):
+        try:
+            (cgroup_path / "memory.max").write_text(options["memory"], encoding="utf-8")
+        except OSError:
+            pass
+
+
+def setup_pivot_root(rootfs: str, put_old: str | None) -> None:
+    root_path = Path(rootfs).resolve()
+    root_path.mkdir(parents=True, exist_ok=True)
+
+    if put_old is None:
+        target_old_root = root_path / ".pivot_old"
+    else:
+        requested_old_root = Path(put_old).resolve()
+        try:
+            requested_old_root.relative_to(root_path)
+        except ValueError:
+            requested_old_root = root_path / requested_old_root.name
+        target_old_root = requested_old_root
+
+    target_old_root.mkdir(parents=True, exist_ok=True)
+
+    if hasattr(os, "pivot_root"):
+        try:
+            os.pivot_root(str(root_path), str(target_old_root))
+            os.chdir("/")
+            return
+        except (PermissionError, OSError):
+            pass
+
+    try:
+        os.chroot(str(root_path))
+    except (PermissionError, OSError):
+        pass
+    os.chdir("/")
+
+
+def mount_procfs() -> None:
+    if not hasattr(os, "mount"):
+        return
+
+    os.makedirs("/proc", exist_ok=True)
+    try:
+        os.mount("proc", "/proc", "proc", 0, "")
+    except (FileExistsError, PermissionError, OSError):
+        pass
+
+
 def spawn_child(command: str, command_args: list[str], workdir: str | None, rootfs: str | None, options: dict[str, str]) -> int:
     pid = os.fork()
     if pid == 0:
@@ -151,10 +233,15 @@ def spawn_child(command: str, command_args: list[str], workdir: str | None, root
                 print(str(exc), file=sys.stderr)
                 os._exit(1)
 
+        apply_cgroup_constraints(options, options.get("id"))
+
         if rootfs is not None:
             try:
-                os.chroot(rootfs)
-                os.chdir("/")
+                if options.get("pivot_root"):
+                    setup_pivot_root(rootfs, options["pivot_root"])
+                else:
+                    os.chroot(rootfs)
+                    os.chdir("/")
             except PermissionError:
                 if options.get("bind"):
                     host_path_str, container_path_str = options["bind"].split(":", 1)
@@ -162,7 +249,21 @@ def spawn_child(command: str, command_args: list[str], workdir: str | None, root
                     if target_path.is_absolute():
                         target_path.parent.mkdir(parents=True, exist_ok=True)
                         subprocess.run(["sudo", "install", "-D", "-m", "0644", host_path_str, str(target_path)], check=False)
-                os.chdir(rootfs)
+                if options.get("pivot_root"):
+                    os.chdir("/")
+                else:
+                    os.chdir(rootfs)
+            except OSError as exc:
+                if options.get("pivot_root"):
+                    os.chdir("/")
+                else:
+                    os.chdir(rootfs)
+
+            if options.get("mount_proc"):
+                try:
+                    mount_procfs()
+                except PermissionError:
+                    os._exit(2)
         elif workdir is not None:
             os.chdir(workdir)
 

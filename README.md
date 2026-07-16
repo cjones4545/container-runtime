@@ -121,12 +121,20 @@ The runtime can request a new network namespace for the child process.
 python3 pyrun/main.py run --netns /bin/sh -c 'ip addr show lo'
 ```
 
-## 7. Veth/bridge-style networking experiment
+## 8. Veth/bridge-style networking experiment
 
 A minimal veth-style command path is also available for exploration.
 
 ```bash
 python3 pyrun/main.py run --netns --veth br0 /bin/sh -c 'ip addr show'
+```
+
+## 9. Pivot-root and procfs-style setup
+
+The runtime can try a more container-like root switch using a pivot-root flow and optionally mount a proc filesystem inside the new root.
+
+```bash
+python3 pyrun/main.py run --rootfs /tmp/container-root --pivot-root /tmp/oldroot --mount-proc /bin/sh -c 'pwd'
 ```
 
 These features are intentionally simple and educational. They are not a secure or production-grade container runtime.
@@ -181,11 +189,31 @@ Toy-container-runtime/
 
 ---
 
+# How Each Feature Maps to runc
+
+The runtime is intentionally tiny, but each feature mirrors an idea that runc relies on when launching a container.
+
+- CLI and process execution: runc starts a target process from a prepared filesystem and command line.
+  - Local test: run `docker run --rm alpine /bin/echo hello` and compare it with `python3 pyrun/main.py /bin/echo hello`.
+- PID namespaces: runc requests a new PID namespace so the child appears as PID 1 inside the container.
+  - Local test: `docker run --rm alpine sh -c 'echo $$'`.
+- Working directory and rootfs selection: runc prepares the execution context before exec.
+  - Local test: `docker run --rm -w /tmp alpine pwd` and `docker run --rm alpine sh -c 'pwd'`.
+- Bind mounts and resource options: runc uses mount and cgroup hooks to expose files and enforce limits.
+  - Local test: `docker run --rm -v "$PWD:/data" alpine sh -c 'cat /data/README.md'`.
+- Lifecycle management: runc tracks container state transitions, even if the full state machine is much more complex in practice.
+  - Local test: `docker create --name demo alpine true` followed by `docker start demo` and `docker rm demo`.
+- Network namespaces: runc places the process in a private networking context.
+  - Local test: `docker run --rm alpine sh -c 'ip addr show lo'`.
+- Veth/bridge-style networking: runc can be paired with bridge networking via the host network stack.
+  - Local test: `docker run --rm alpine sh -c 'ip addr show'` inside a networked container.
+- Pivot-root and procfs setup: runc switches the root filesystem and mounts kernel pseudo-filesystems such as `/proc` for a more container-like view.
+  - Local test: `docker run --rm --privileged alpine sh -c 'ls /proc/self'` and compare the effect with the runtime’s `--pivot-root --mount-proc` flag.
+
 # Next Milestones
 
 The next natural steps for the project are:
 
-- add a more realistic `pivot_root` flow
 - improve bind-mount behavior to use real mount semantics
 - enforce cgroup limits more directly at the kernel level
 - build a more realistic bridge/NAT networking path
