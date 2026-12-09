@@ -1,4 +1,4 @@
-# Toy-container-runtime — Minimal Container Runtime Experiment
+# container-runtime — Minimal Container Runtime Experiment
 
 This repository contains an experimental container runtime built from scratch in a home lab environment. The goal of this project is to better understand how containerization works at the lowest level by interacting directly with Linux kernel primitives such as namespaces, filesystem isolation, and mount manipulation.
 
